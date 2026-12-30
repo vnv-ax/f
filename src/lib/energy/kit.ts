@@ -221,7 +221,7 @@ export function chipSprite(text: string, height = 0.42) {
 export function dynamicChip(height = 0.36, o: { size?: number } = {}) {
   const size = o.size ?? 46;
   const ch = Math.round(size * 1.7);
-  const CW = 768;
+  const CW = 1024;
   const cv = document.createElement('canvas');
   cv.width = CW;
   cv.height = ch;
@@ -258,7 +258,8 @@ export function dynamicChip(height = 0.36, o: { size?: number } = {}) {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#40342a';
     ctx.fillText(text, CW / 2, ch / 2 + 2);
-    sp.scale.set((height * cw) / ch, height, 1);
+    // спрайт показывает весь холст: масштаб по его ширине, иначе текст сплющен
+    sp.scale.set((height * CW) / ch, height, 1);
     tex.needsUpdate = true;
   };
   return { sprite: sp, set };
@@ -624,128 +625,6 @@ export function darkMetal() {
     clearcoat: 0.8,
     clearcoatRoughness: 0.12,
   });
-}
-
-// ───────────────────────── Электрические разряды ─────────────────────────
-
-/**
- * Сине-голубые разряды вдоль провода: дрожащие ломаные молнии,
- * которые беспрерывно перерисовываются, пока идёт ток.
- */
-export function electricArcs(
-  points: THREE.Vector3[],
-  o: { count?: number; color?: number; seg?: number; spread?: number } = {},
-) {
-  const curve = new THREE.CatmullRomCurve3(points);
-  const count = o.count ?? 2;
-  const color = o.color ?? 0x5fc4ff;
-  const seg = o.seg ?? 9;
-  const spread = o.spread ?? 0.055;
-  const group = new THREE.Group();
-  const tmpT = new THREE.Vector3();
-  const n1 = new THREE.Vector3();
-  const n2 = new THREE.Vector3();
-  const helper = new THREE.Vector3(0.31, 0.77, 0.55);
-
-  const bolts: { line: THREE.Line; mat: THREE.LineBasicMaterial; timer: number; life: number; opacity: number }[] = [];
-  for (let b = 0; b < count; b++) {
-    const mat = new THREE.LineBasicMaterial({
-      color: 0x2b8fd8,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((seg + 1) * 3), 3));
-    const line = new THREE.Line(geo, mat);
-    line.visible = false;
-    line.frustumCulled = false;
-    line.renderOrder = 12;
-    group.add(line);
-    bolts.push({ line, mat, timer: Math.random() * 0.1, life: 0, opacity: 0 });
-  }
-
-  // светящиеся бегущие сгустки тока — чтобы разряды были видны издалека
-  const beadCount = Math.max(count * 3, 6);
-  const beadMat = new THREE.MeshBasicMaterial({
-    color: 0x33a3e8,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
-  const beadGeo = new THREE.SphereGeometry(0.038, 10, 10);
-  const beads: THREE.Mesh[] = [];
-  for (let i = 0; i < beadCount; i++) {
-    const m = new THREE.Mesh(beadGeo, beadMat);
-    m.visible = false;
-    m.renderOrder = 13;
-    group.add(m);
-    beads.push(m);
-  }
-  let phase = Math.random();
-
-  const rejitter = (b: (typeof bolts)[number]) => {
-    const u0 = Math.random() * 0.8;
-    const u1 = Math.min(u0 + 0.14 + Math.random() * 0.12, 1);
-    const attr = b.line.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = attr.array as Float32Array;
-    const angle = Math.random() * Math.PI * 2;
-    const amp = spread * (0.5 + Math.random() * 0.8);
-    for (let i = 0; i <= seg; i++) {
-      const u = u0 + ((u1 - u0) * i) / seg;
-      const p = curve.getPoint(u);
-      curve.getTangent(u, tmpT);
-      n1.crossVectors(tmpT, helper).normalize();
-      if (!Number.isFinite(n1.x) || n1.lengthSq() < 0.5) n1.set(0, 0, 1);
-      n2.crossVectors(tmpT, n1).normalize();
-      const wobble = Math.sin(Math.PI * (i / seg)) * amp;
-      const a = angle + (i % 2 === 0 ? 0.9 : -0.9) + i * 0.6;
-      arr[i * 3] = p.x + (n1.x * Math.cos(a) + n2.x * Math.sin(a)) * wobble;
-      arr[i * 3 + 1] = p.y + (n1.y * Math.cos(a) + n2.y * Math.sin(a)) * wobble;
-      arr[i * 3 + 2] = p.z + (n1.z * Math.cos(a) + n2.z * Math.sin(a)) * wobble;
-    }
-    attr.needsUpdate = true;
-    b.line.visible = true;
-    b.life = 0.07 + Math.random() * 0.05;
-    b.opacity = 0.55 + Math.random() * 0.45;
-  };
-
-  const st = { rate: 0 };
-  return {
-    group,
-    setRate(r: number) {
-      st.rate = THREE.MathUtils.clamp(r, 0, 1);
-    },
-    tick(dt: number) {
-      const active = st.rate > 0.02;
-      bolts.forEach((b) => {
-        b.timer -= dt;
-        b.life -= dt;
-        if (b.life <= 0) b.line.visible = false;
-        if (b.timer <= 0) {
-          if (active) rejitter(b);
-          b.timer = active ? 0.04 + Math.random() * 0.08 : 0.2;
-        }
-        const target = b.line.visible && active ? b.opacity * (0.6 + 0.4 * Math.random()) : 0;
-        b.mat.opacity += (target - b.mat.opacity) * Math.min(dt * 22, 1);
-        if (b.mat.opacity < 0.02 && !b.line.visible) b.mat.opacity = 0;
-      });
-      // бегущие сгустки
-      beadMat.opacity += ((active ? 0.9 : 0) - beadMat.opacity) * Math.min(dt * 8, 1);
-      phase = (phase + dt * (0.25 + 0.75 * st.rate)) % 1;
-      beads.forEach((m, i) => {
-        if (!active) {
-          m.visible = false;
-          return;
-        }
-        m.visible = true;
-        const u = (i / beadCount + phase) % 1;
-        m.position.copy(curve.getPoint(u));
-        const flick = 0.72 + 0.28 * Math.sin(u * 40 + i * 2.4);
-        m.scale.setScalar((0.55 + 0.75 * st.rate) * flick);
-      });
-    },
-  };
 }
 
 // ───────────────────────── Форматирование ─────────────────────────

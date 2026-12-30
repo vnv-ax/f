@@ -7,6 +7,7 @@ import * as K from '../kit';
 
 const G = 9.8;
 const R = 0.26;
+const M = 0.6; // масса баскетбольного мяча, кг
 const BALL_X = -0.95;
 const BALL_Z = -0.9;
 const Y_MAX = 2.55;
@@ -50,8 +51,7 @@ export const ch04: Experiment = {
       ],
       { x: 3.4, y: 0, z: -1.4 },
     );
-    bars.setMax('ep', G * Y_MAX);
-    bars.setMax('ek', G * Y_MAX);
+    for (const key of ['ep', 'ek', 'q']) bars.setMax(key, M * G * Y_MAX);
     g.add(bars.group);
 
     api.fit([0.42, 0.34, 1], [-0.3, 0.95, -0.4]);
@@ -63,6 +63,7 @@ export const ch04: Experiment = {
     let running = false;
     let bounces = 0;
     let q = 0;
+    let apex = 0; // вершина текущего прыжка, м
 
     const layout = () => {
       ballGroup.position.set(BALL_X, R + y, BALL_Z);
@@ -72,19 +73,23 @@ export const ch04: Experiment = {
     // ── мяч берут мышкой: схватил — поднял — отпустил ──
     api.draggable(ballGroup, {
       onStart() {
-        running = false;
-        vy = 0;
-        bounces = 0;
-        q = 0;
+        running = false; // состояние не сбрасываем: короткий клик продолжит полёт
       },
       onMove(_p, delta) {
         y = THREE.MathUtils.clamp(y + delta.y, 0.02, Y_MAX);
+        vy = 0;
+        bounces = 0;
+        q = 0;
+        apex = y;
         layout();
       },
       onEnd() {
         if (y > 0.06) running = true; // отпустили — мяч падает
+        else y = 0;
+        layout();
       },
       onClick() {
+        running = y > 0 || vy > 0;
         api.caption('Каждый удар — часть энергии уходит в тепло', new THREE.Vector3(BALL_X, 1.3, BALL_Z));
       },
     });
@@ -97,19 +102,24 @@ export const ch04: Experiment = {
       },
       tick(dt) {
         if (running) {
-          vy -= G * dt;
-          y += vy * dt;
-          if (y <= 0) {
+          const next = y + vy * dt - 0.5 * G * dt * dt;
+          if (next > 0) {
+            y = next;
+            vy -= G * dt;
+          } else {
+            // скорость удара — из сохранения энергии, без ошибки шага
+            const impactV = Math.sqrt(vy * vy + 2 * G * y);
             y = 0;
-            const impactV = Math.abs(vy);
-            const lost = 0.5 * impactV * impactV * (1 - e * e);
+            const lost = 0.5 * M * impactV * impactV * (1 - e * e);
             q += lost;
             vy = impactV * e;
+            apex = (vy * vy) / (2 * G);
             ripples.spawn(BALL_X, 0, BALL_Z, 0.7 + impactV * 0.09, 0.85);
             bounces += 1;
             if (vy < 0.55) {
               // мяч замер — вся механическая энергия перешла в тепло
               running = false;
+              q += 0.5 * M * vy * vy;
               vy = 0;
               api.caption('Механическая энергия перешла в тепло', new THREE.Vector3(BALL_X, 1.15, BALL_Z));
               api.toast('Подними мяч мышкой снова, чтобы бросить ещё раз');
@@ -118,18 +128,19 @@ export const ch04: Experiment = {
           layout();
           ballGroup.rotation.x += (Math.abs(vy) * dt) / R * 0.4;
         }
-        const ep = G * y;
-        const ek = 0.5 * vy * vy;
+        const ep = M * G * y;
+        const ek = 0.5 * M * vy * vy;
         bars.set('ep', ep);
         bars.set('ek', ek);
         bars.set('q', q);
         bars.tick(dt);
         ripples.tick(dt);
         api.readouts([
+          { label: 'm', value: `${K.fmt(M, 1)} кг` },
           { label: 'e', value: K.fmt(e, 2) },
           { label: 'Удар №', value: String(bounces) },
           { label: 'h', value: `${K.fmt(y, 2)} м` },
-          { label: 'След. отскок', value: vy < -0.01 && y > 0.01 ? `${K.fmt(e * e * y, 2)} м` : '—' },
+          { label: 'След. отскок', value: running ? `${K.fmt(e * e * apex, 2)} м` : '—' },
           { label: 'Q', value: `${K.fmt(q, 1)} Дж` },
         ]);
       },

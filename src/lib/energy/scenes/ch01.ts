@@ -155,8 +155,7 @@ export const ch01: Experiment = {
     api.draggable(ballGroup, {
       onStart(p) {
         // взяли шар — падение останавливается
-        falling = false;
-        vy = 0;
+        falling = false; // скорость не сбрасываем: короткий клик её сохранит
         vEst = 0;
         h = THREE.MathUtils.clamp(h, 0, LIFT);
         layoutBall();
@@ -181,10 +180,7 @@ export const ch01: Experiment = {
       },
       onClick() {
         // одиночный клик по висящему шару = отпустить его
-        if (h > 0.001 && !falling) {
-          falling = true;
-          vy = 0;
-        }
+        if (h > 0.001) falling = true;
         api.caption('При подъёме: Eп = mgh растёт', new THREE.Vector3(-1.05, TABLE_H + 1.35, 0));
       },
     });
@@ -208,8 +204,9 @@ export const ch01: Experiment = {
         if (falling) {
           const h0 = h;
           const v0 = vy;
+          // точные формулы свободного падения — энергия не теряется на шаге
+          h += vy * dt - 0.5 * G * dt * dt;
           vy -= G * dt;
-          h += vy * dt;
           if (h <= 0) {
             // скорость удара — из сохранения энергии, без ошибки шага
             const vImpact = Math.sqrt(Math.max(0, v0 * v0 + 2 * G * h0));

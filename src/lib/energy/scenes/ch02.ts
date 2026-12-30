@@ -1,33 +1,38 @@
 // Опыт 2. Кинетическая и гравитационная потенциальная энергия:
-// шар оттягивают по склону мышкой и отпускают — он катится, у преграды
-// отскакивает, накатывает обратно на склон и постепенно останавливается.
+// тележка съезжает с наклонной плоскости, катится по ровному участку,
+// отскакивает от преграды и постепенно останавливается.
+// Расчёт ведётся в метрах, на сцену переводится масштабом SCALE.
 import * as THREE from 'three';
 import type { Experiment, ExpHandle, SceneAPI } from '../engine';
 import * as K from '../kit';
 
 const G = 9.8;
+const M = 1; // масса тележки, кг (колёса считаем невесомыми)
 const SCALE = 0.5; // сцена = метры × 0.5
 const BASE = 5.0; // м, основание клина
 const RAMP_W = 1.7;
-const APEX_X = -1.1; // вершина клина (слева), спуск вправо
-const D0 = 0.3; // отступ шара от вершины по склону, единицы сцены
-const R = 0.19;
-const BARRIER_X = 4.02 - R; // левая грань буфера минус радиус шара
-const MU = 0.11; // трение качения по полу
-const BOUNCE_E = 0.42; // упругость отскока от преграды
+const APEX_X = -1.1; // край верхней площадки, отсюда начинается склон
+const PLAT = 0.5; // длина верхней площадки, единицы сцены
+const HALF = 0.24; // полудлина тележки, единицы сцены
+const WHEEL_R = 0.08;
+const WHEELBASE = 0.3;
+const BARRIER_X = 4.02; // левая грань буфера
+const MU = 0.11; // коэффициент трения качения на ровных участках
+const BOUNCE_E = 0.42; // коэффициент восстановления у преграды
 
 export const ch02: Experiment = {
   build(api: SceneAPI, h0: number): ExpHandle {
     const g = new THREE.Group();
     api.scene.add(g);
 
-    // клин-призма: вертикальная грань слева, склон вниз вправо
+    // клин-призма с верхней площадкой: вертикальная грань слева, склон вниз вправо
     const wedgeMat = K.mat.wood();
     let wedge: THREE.Mesh | null = null;
     const mkWedge = (hM: number) => {
       const h = hM * SCALE;
       const shape = new THREE.Shape();
-      shape.moveTo(0, 0);
+      shape.moveTo(-PLAT, 0);
+      shape.lineTo(-PLAT, h);
       shape.lineTo(0, h);
       shape.lineTo(BASE * SCALE, 0);
       shape.closePath();
@@ -39,31 +44,43 @@ export const ch02: Experiment = {
       return mesh;
     };
 
-    // шар с тёмной лентой, чтобы было видно вращение
-    const ballGroup = new THREE.Group();
-    const sphere = K.ball(R, K.darkMetal());
-    ballGroup.add(sphere);
-    const band = new THREE.Mesh(new THREE.TorusGeometry(R * 1.001, 0.022, 8, 40), K.mat.graphite());
-    band.rotation.y = Math.PI / 2;
-    ballGroup.add(band);
-    // невидимая «зона захвата» — шар легче взять мышкой
-    ballGroup.add(
-      new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 8), new THREE.MeshBasicMaterial({ visible: false })),
-    );
-    g.add(ballGroup);
+    // тележка: начало координат группы — на опорной поверхности
+    const cart = new THREE.Group();
+    cart.add(K.box(HALF * 2, 0.14, 0.44, K.mat.woodLight(), 0, WHEEL_R, 0));
+    cart.add(K.box(0.26, 0.1, 0.3, K.mat.graphite(), -0.03, WHEEL_R + 0.14, 0));
+    const wheelGeo = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.05, 18);
+    wheelGeo.rotateX(Math.PI / 2);
+    const wheels: THREE.Group[] = [];
+    for (const wx of [-WHEELBASE / 2, WHEELBASE / 2]) {
+      for (const wz of [-0.245, 0.245]) {
+        const w = new THREE.Group();
+        w.position.set(wx, WHEEL_R, wz);
+        const tyre = new THREE.Mesh(wheelGeo, K.mat.graphite());
+        tyre.castShadow = true;
+        w.add(tyre);
+        w.add(new THREE.Mesh(new THREE.BoxGeometry(WHEEL_R * 1.5, 0.018, 0.056), K.mat.brass()));
+        cart.add(w);
+        wheels.push(w);
+      }
+    }
+    // невидимая «зона захвата» — тележку легче взять мышкой
+    const grab = new THREE.Mesh(new THREE.SphereGeometry(0.34, 8, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    grab.position.y = 0.16;
+    cart.add(grab);
+    g.add(cart);
 
-    // финишный буфер справа (упругая преграда)
-    g.add(K.box(0.16, 0.5, RAMP_W + 1.2, K.mat.clay(), 4.1, 0, 0));
+    // финишный буфер справа
+    g.add(K.box(0.16, 0.5, RAMP_W + 1.2, K.mat.clay(), BARRIER_X + 0.08, 0, 0));
 
     // столбцы энергии
     const bars = new K.EnergyBars(
       [
         { key: 'ep', label: 'Eп', color: K.ENERGY_COLORS.ep },
         { key: 'ek', label: 'Eк', color: K.ENERGY_COLORS.ek },
+        { key: 'q', label: 'Q', color: K.ENERGY_COLORS.q },
       ],
-      { x: -4.0, y: 0, z: -1.2 },
+      { x: -3.5, y: 0, z: 0.9 },
     );
-    bars.setMax('ep', G * 5);
     g.add(bars.group);
 
     // размерная высота у вершины
@@ -73,36 +90,47 @@ export const ch02: Experiment = {
 
     // ── состояние ──
     let hM = h0; // высота спуска, м
-    let s = 0; // пройдено по склону от стартовой точки, единицы сцены
+    let s = 0; // путь от края площадки, м (на площадке s < 0)
     let v = 0; // скорость вдоль пути, м/с
+    let q = 0; // тепло от трения и удара, Дж
     let running = false;
     let bounced = false;
 
-    const slopeLen = () => Math.hypot(BASE, hM) * SCALE; // вся длина склона
-    const angle = () => Math.atan2(hM, BASE);
-    const sSlope = () => slopeLen() - D0; // путь по склону от стартовой точки
-    const footX = () => APEX_X + Math.cos(angle()) * slopeLen();
-    const sMax = () => sSlope() + (BARRIER_X - footX());
+    const slopeLen = () => Math.hypot(BASE, hM);
+    const sinA = () => hM / slopeLen();
+    const cosA = () => BASE / slopeLen();
+    const sMin = () => -(PLAT - HALF) / SCALE;
+    const sMax = () => slopeLen() + (BARRIER_X - HALF - (APEX_X + BASE * SCALE)) / SCALE;
+    const onFlat = (p: number) => p < -1e-6 || p > slopeLen();
 
-    /** позиция шара по пути s (0 — стартовая точка на склоне) */
-    const placeBall = () => {
-      const a = angle();
-      if (s <= sSlope()) {
-        const d = D0 + s;
-        ballGroup.position.set(APEX_X + Math.cos(a) * d, hM * SCALE - Math.sin(a) * d + R, 0);
-      } else {
-        ballGroup.position.set(footX() + (s - sSlope()), R, 0);
-      }
+    /** точка опорной поверхности (в координатах сцены) по пути p */
+    const pointAt = (p: number) => {
+      if (p <= 0) return new THREE.Vector2(APEX_X + p * SCALE, hM * SCALE);
+      const L = slopeLen();
+      if (p <= L) return new THREE.Vector2(APEX_X + p * cosA() * SCALE, (hM - p * sinA()) * SCALE);
+      return new THREE.Vector2(APEX_X + (BASE + p - L) * SCALE, 0);
     };
 
-    const resetBall = () => {
-      // шар лежит у подножия склона, чуть правее его края
-      s = sSlope() + 0.07;
+    // положение тележки задают две оси: так она плавно проходит переломы
+    const placeCart = () => {
+      const half = WHEELBASE / 2 / SCALE;
+      const a = pointAt(s - half);
+      const b = pointAt(s + half);
+      cart.position.set((a.x + b.x) / 2, (a.y + b.y) / 2, 0);
+      cart.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+    };
+
+    const hCur = () => (s <= 0 ? hM : Math.max(hM - s * sinA(), 0));
+    const epOf = () => M * G * hCur();
+    const ekOf = () => 0.5 * M * v * v;
+
+    const resetCart = () => {
+      s = 0;
       v = 0;
+      q = 0;
       running = false;
       bounced = false;
-      ballGroup.rotation.set(0, 0, 0);
-      placeBall();
+      placeCart();
     };
 
     const layout = () => {
@@ -116,47 +144,45 @@ export const ch02: Experiment = {
         g.remove(measure);
         measure.geometry.dispose();
       }
-      const topY = hM * SCALE + 0.05;
-      measure = K.dashedLine(new THREE.Vector3(APEX_X, 0, 0.88), new THREE.Vector3(APEX_X, topY, 0.88));
+      const topY = hM * SCALE;
+      const mx = APEX_X - PLAT - 0.12;
+      measure = K.dashedLine(new THREE.Vector3(mx, 0, 0.88), new THREE.Vector3(mx, topY, 0.88));
       g.add(measure);
-      hLabel.position.set(APEX_X - 0.5, topY + 0.28, 0.88);
-      hLabel.scale.setScalar(Math.min(Math.max(hM * 0.2, 0.55), 0.8));
-      resetBall();
+      hLabel.position.set(mx - 0.22, topY / 2, 0.9);
+      bars.setMax('ep', M * G * hM);
+      bars.setMax('ek', M * G * hM);
+      bars.setMax('q', M * G * hM);
+      resetCart();
     };
 
     api.fit([0.5, 0.36, 1], [0.9, 0.85, 0]);
     layout();
 
-    const hCur = () => {
-      const a = angle();
-      if (s <= sSlope()) return Math.max(hM - ((D0 + s) / SCALE) * Math.sin(a), 0);
-      return 0;
-    };
-    const epOf = () => G * hCur();
-    const ekOf = () => 0.5 * v * v;
-
-    // ── перетаскивание шара по склону ──
-    api.draggable(ballGroup, {
+    // ── тележку можно перетащить по склону ──
+    api.draggable(cart, {
       onStart() {
-        running = false;
-        v = 0;
+        running = false; // скорость не сбрасываем: короткий клик её сохранит
       },
       onMove(p) {
-        const a = angle();
-        s = THREE.MathUtils.clamp((p.x - APEX_X) / Math.cos(a) - D0, 0, sMax());
+        s = THREE.MathUtils.clamp((p.x - APEX_X) / SCALE / (p.x > APEX_X ? cosA() : 1), sMin(), sMax());
         v = 0;
-        placeBall();
+        q = 0;
+        bounced = false;
+        placeCart();
       },
       onEnd() {
-        // отпустили — шар катится
-        if (s < sMax() - 0.02) running = true;
+        if (s < 0) {
+          s = 0; // с площадки тележка стартует от края склона
+          placeCart();
+        }
+        running = !onFlat(s);
       },
       onClick() {
-        api.caption('Чем выше старт — тем больше скорость внизу', new THREE.Vector3(1.2, 2.2, 0));
+        running = v !== 0 || !onFlat(s);
       },
     });
 
-    api.toast('Оттяни шар выше по склону и отпусти — он покатится');
+    api.toast('Нажми на тележку — она съедет со склона. Можно перетащить её выше или ниже');
 
     return {
       setParam(vv) {
@@ -165,51 +191,65 @@ export const ch02: Experiment = {
       },
       tick(dt) {
         if (running) {
-          const steps = 2;
-          for (let i = 0; i < steps; i++) {
-            const d = dt / steps;
-            const onSlope = s < sSlope();
-            const a = angle();
-            // ускорение: скатывание по склону или трение по полу
-            if (onSlope) v += G * Math.sin(a) * d;
-            else if (Math.abs(v) > 0.01) v -= Math.sign(v) * MU * G * d;
-            else v = 0;
-            v = Math.max(v, -14);
-            s += v * d;
+          const steps = 10;
+          const d = dt / steps;
+          for (let i = 0; i < steps && running; i++) {
+            const flat = onFlat(s);
+            const prev = s;
+            if (flat) {
+              // трение качения тормозит, но не разворачивает
+              const slowed = Math.sign(v) * Math.max(Math.abs(v) - MU * G * d, 0);
+              const ds = ((v + slowed) / 2) * d;
+              q += 0.5 * M * (v * v - slowed * slowed);
+              v = slowed;
+              s += ds;
+              if (v === 0) {
+                running = false;
+                api.toast('Тележка остановилась: энергия перешла в тепло. Перетащи её на склон');
+              }
+            } else {
+              const a = G * sinA();
+              s += v * d + 0.5 * a * d * d;
+              v += a * d;
+            }
+            // тележка сошла со склона вниз: убираем перелёт скорости за границу
+            const L = slopeLen();
+            if (!flat && s > L) v = Math.sqrt(Math.max(v * v - 2 * G * sinA() * (s - L), 0));
             // отскок от преграды
             if (s >= sMax()) {
-              const vImpact = v;
               s = sMax();
-              v = -Math.abs(vImpact) * BOUNCE_E;
-              if (!bounced) {
-                bounced = true;
-                api.caption(`У преграды: v ≈ ${K.fmt(Math.abs(vImpact), 1)} м/с → отскок`, new THREE.Vector3(2.9, 1.35, 0));
+              if (v > 0) {
+                const hit = v;
+                v = -hit * BOUNCE_E;
+                q += 0.5 * M * (hit * hit - v * v);
+                if (!bounced) {
+                  bounced = true;
+                  api.caption(`У преграды: v ≈ ${K.fmt(hit, 1)} м/с → отскок`, new THREE.Vector3(2.9, 1.35, 0));
+                }
               }
             }
-            // упор в вертикальную грань клина при накате
-            if (s <= 0) {
-              s = 0;
-              v = Math.abs(v) * 0.4;
+            // левый край площадки
+            if (s < sMin()) {
+              s = sMin();
+              v = 0;
+              running = false;
             }
           }
-          placeBall();
-          ballGroup.rotation.z -= (v * dt * SCALE) / R;
-          // шар остановился на полу — прогон закончен
-          if (Math.abs(v) < 0.05 && s > sSlope() - 0.05 && s < sMax() - 0.02) {
-            v = 0;
-            running = false;
-            api.toast('Оттяни шар по склону и отпусти, чтобы запустить снова');
-          }
+          placeCart();
+          wheels.forEach((w) => (w.rotation.z -= (v * dt * SCALE) / WHEEL_R));
         }
         bars.set('ep', epOf());
         bars.set('ek', ekOf());
+        bars.set('q', q);
         bars.tick(dt);
         api.readouts([
+          { label: 'm', value: `${K.fmt(M, 0)} кг` },
           { label: 'h', value: `${K.fmt(hCur(), 2)} м` },
-          { label: 'v', value: `${K.fmt(v, 1)} м/с` },
-          { label: 'v = √(2gh)', value: `${K.fmt(Math.sqrt(2 * G * hM), 1)} м/с` },
-          { label: 'Eп', value: `${K.fmt(epOf(), 0)} Дж` },
-          { label: 'Eк', value: `${K.fmt(ekOf(), 0)} Дж` },
+          { label: 'v', value: `${K.fmt(Math.abs(v), 2)} м/с` },
+          { label: 'v внизу = √(2gH)', value: `${K.fmt(Math.sqrt(2 * G * hM), 2)} м/с` },
+          { label: 'Eп', value: `${K.fmt(epOf(), 1)} Дж` },
+          { label: 'Eк', value: `${K.fmt(ekOf(), 1)} Дж` },
+          { label: 'Q', value: `${K.fmt(q, 1)} Дж` },
         ]);
       },
     };

@@ -10,6 +10,8 @@ const G = 9.8;
 const LOAD_M = 80; // кг
 const DUR = 6; // секунд на полный подъём
 const WINCH_X = 3.05;
+const LOAD_Y0 = 0.1; // груз лежит на основании лебёдки
+const ROPE_TOP = 2.08; // низ барабана, мировая высота
 const BODY_X = -0.75;
 
 export const ch07: Experiment = {
@@ -106,8 +108,8 @@ export const ch07: Experiment = {
     const outCurve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(BODY_X + 0.3, 1.5, 0),
       new THREE.Vector3(0.7, 2.0, 0),
-      new THREE.Vector3(2.0, 2.0, 0),
-      new THREE.Vector3(WINCH_X, 1.98, 0),
+      new THREE.Vector3(2.0, 2.1, 0),
+      new THREE.Vector3(WINCH_X - 0.22, 2.19, 0),
     ]);
     const outPipe = new THREE.Mesh(new THREE.TubeGeometry(outCurve, 40, 0.07, 12, false), K.mat.brass());
     outPipe.castShadow = true;
@@ -120,7 +122,6 @@ export const ch07: Experiment = {
 
     // ── потери: тёплые волны и пар ──
     const ripples = new K.Ripples();
-    ripples.group.position.set(0, 0.16, 0);
     g.add(ripples.group);
     const lossLbl = K.labelSprite('Тепло и звук', 0.27, { color: '#9c5636' });
     lossLbl.position.set(BODY_X + 1.55, 0.58, 0.9);
@@ -148,14 +149,14 @@ export const ch07: Experiment = {
     eye.rotation.x = Math.PI / 2;
     eye.position.y = 0.37;
     weight.add(eye);
-    weight.position.set(0, 0.4, 0);
+    weight.position.set(0, LOAD_Y0, 0);
     winch.add(weight);
     g.add(winch);
 
     const weightRopeGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 6);
     weightRopeGeo.translate(0, -0.5, 0);
     const weightRope = new THREE.Mesh(weightRopeGeo, K.mat.cream());
-    weightRope.position.set(WINCH_X, 1.94, 0);
+    weightRope.position.set(WINCH_X, ROPE_TOP, 0);
     weightRope.castShadow = true;
     g.add(weightRope);
 
@@ -174,9 +175,9 @@ export const ch07: Experiment = {
     const liftMax = () => (E * ETA) / (LOAD_M * G);
 
     const layoutWeight = () => {
-      weight.position.y = 0.4 + t * liftMax();
-      const top = weight.position.y + 0.37;
-      weightRope.scale.y = Math.max(1.94 - top, 0.02);
+      weight.position.y = LOAD_Y0 + t * liftMax();
+      const top = winch.position.y + weight.position.y + 0.37;
+      weightRope.scale.y = Math.max(ROPE_TOP - top, 0.02);
     };
     layoutWeight();
 
@@ -199,16 +200,27 @@ export const ch07: Experiment = {
     api.clickable(lever, toggle);
     api.clickable(body, toggle);
     // груз опускают мышкой
+    let wasOn = false;
+    let lowered = false;
     api.draggable(weight, {
       onStart() {
+        wasOn = on;
+        lowered = false;
         on = false;
       },
       onMove(_p, delta) {
         const yLocal = weight.position.y + delta.y; // winch не масштабируется
-        t = THREE.MathUtils.clamp((yLocal - 0.4) / liftMax(), 0, 1);
+        const next = THREE.MathUtils.clamp((yLocal - LOAD_Y0) / liftMax(), 0, t);
+        if (next < t) lowered = true; // рукой груз можно только опустить
+        t = next;
         layoutWeight();
       },
+      onEnd() {
+        // опущенный груз ложится на основание — начинается новый цикл
+        if (lowered) resetCycle();
+      },
       onClick() {
+        on = wasOn;
         api.caption('Потяни груз вниз, чтобы опустить', new THREE.Vector3(WINCH_X, 2.4, 0));
       },
     });
@@ -243,7 +255,7 @@ export const ch07: Experiment = {
         outBeads.setRate(rate * ETA);
         inBeads.tick(dt);
         outBeads.tick(dt);
-        if (on && Math.random() < dt * 4 * (1 - ETA)) ripples.spawn(BODY_X + 0.6, 0.16, 0.42, 0.55, 0.8);
+        if (on && Math.random() < dt * 4 * (1 - ETA)) ripples.spawn(BODY_X + 0.6, 0.14, 0.42, 0.55, 0.8);
         ripples.tick(dt);
         steamLoss.on = on;
         steamLoss.tick(dt);

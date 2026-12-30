@@ -9,7 +9,8 @@ const G = 9.8;
 const H = 2.4; // высота подъёма, м
 const T_A = 5; // с
 const T_B = 10; // с
-const POST_H = 3.2;
+const POST_H = 3.4;
+const MOTOR_Z = -0.62; // мотор стоит позади груза
 
 /** тонкий цилиндр между двумя точками */
 function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, material: THREE.Material) {
@@ -59,9 +60,9 @@ export const ch06: Experiment = {
       }
 
       // мотор-короб и барабан с намотанной верёвкой
-      grp.add(K.box(0.5, 0.42, 0.34, K.mat.graphite(), 0, 0.24, 0.27));
+      grp.add(K.box(0.5, 0.42, 0.34, K.mat.graphite(), 0, 0, MOTOR_Z));
       const drumSpin = new THREE.Group();
-      drumSpin.position.set(0, 0.58, 0.27);
+      drumSpin.position.set(0, 0.55, MOTOR_Z);
       const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.3, 18), K.mat.brass());
       drum.rotation.z = Math.PI / 2;
       drum.castShadow = true;
@@ -72,9 +73,10 @@ export const ch06: Experiment = {
       drumSpin.add(drumRim);
       grp.add(drumSpin);
 
-      // кнопка «пуск» на передней панели мотора
+      // пульт с кнопкой «пуск» перед грузом
+      grp.add(K.box(0.24, 0.24, 0.2, K.mat.graphite(), 0, 0, 0.68));
       const button = new THREE.Group();
-      button.position.set(0, 0.35, 0.47);
+      button.position.set(0, 0.24, 0.68);
       button.add(K.cyl(0.075, 0.085, 0.045, K.mat.brass(), 0, 0, 0, 16));
       const cap = K.cyl(0.058, 0.062, 0.05, K.std(0xb4432f, { roughness: 0.55 }), 0, 0.035, 0, 16);
       button.add(cap);
@@ -88,10 +90,10 @@ export const ch06: Experiment = {
       grp.add(pulley);
 
       // неподвижная часть троса: от барабана вверх вдоль стойки, затем к блоку
-      const guide = new THREE.Vector3(0.57, 0.72, 0.27);
-      grp.add(rod(new THREE.Vector3(0, 0.58, 0.27), guide, 0.012, K.mat.cream()));
-      grp.add(rod(guide, new THREE.Vector3(0.57, POST_H - 0.12, 0.02), 0.012, K.mat.cream()));
-      grp.add(rod(new THREE.Vector3(0.57, POST_H - 0.12, 0.02), new THREE.Vector3(0, POST_H - 0.1, 0.02), 0.012, K.mat.cream()));
+      const guide = new THREE.Vector3(0.6, 0.72, -0.2);
+      grp.add(rod(new THREE.Vector3(0, 0.68, MOTOR_Z), guide, 0.012, K.mat.cream()));
+      grp.add(rod(guide, new THREE.Vector3(0.6, POST_H - 0.1, 0.02), 0.012, K.mat.cream()));
+      grp.add(rod(new THREE.Vector3(0.6, POST_H - 0.1, 0.02), new THREE.Vector3(0, POST_H - 0.0, 0.02), 0.012, K.mat.cream()));
       const guideWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.05, 12), K.mat.steel());
       guideWheel.rotation.x = Math.PI / 2;
       guideWheel.position.copy(guide);
@@ -175,6 +177,7 @@ export const ch06: Experiment = {
           c.on = false;
         },
         onClick() {
+          c.on = false; // короткое нажатие — мотор не остаётся включённым
           api.caption(
             c === A ? 'Держи кнопку: мотор A поднимает груз за 5 с' : 'Держи кнопку: мотор B поднимает груз за 10 с',
             new THREE.Vector3(c.grp.position.x, 4.1, 0),
@@ -184,11 +187,11 @@ export const ch06: Experiment = {
       api.draggable(c.crate, {
         onStart() {
           c.on = false;
-          c.elapsed = 0;
-          c.noted = false;
         },
         onMove(_p, delta) {
           c.h = THREE.MathUtils.clamp(c.h + delta.y, 0, H);
+          c.elapsed = 0;
+          c.noted = false;
           layoutCrate(c);
         },
         onEnd() {
@@ -220,14 +223,14 @@ export const ch06: Experiment = {
               c.noted = true;
               api.caption(
                 `${c === A ? 'Мотор A' : 'Мотор B'} закончил: t = ${K.fmt(c.elapsed, 1)} с`,
-                new THREE.Vector3(c.grp.position.x, 4.1, 0),
+                new THREE.Vector3(c.grp.position.x, 1.9, 0.8),
               );
             }
           }
         }
         const W = m * G * H;
         api.readouts([
-          { label: 'W = mgh', value: `${K.fmt(W, 0)} Дж` },
+          { label: 'W = mgh (h = 2,4 м)', value: `${K.fmt(W, 0)} Дж` },
           { label: 't A', value: `${K.fmt(A.elapsed, 1)} с` },
           { label: 't B', value: `${K.fmt(B.elapsed, 1)} с` },
           { label: 'P A', value: `${K.fmt(W / T_A, 0)} Вт` },

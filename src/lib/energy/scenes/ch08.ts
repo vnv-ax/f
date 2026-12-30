@@ -1,5 +1,5 @@
 // Опыт 8. Электростанция и электросеть: котёл → турбина → генератор →
-// рубильник (в разрыве цепи) → трансформатор → ЛЭП → город.
+// рубильник → повышающий трансформатор → ЛЭП → понижающий → город.
 // Рубильник защёлкивается нажатием; ток, пар и яркость города зависят
 // от передаваемой мощности. Показаны токи и потери I²R на линии.
 import * as THREE from 'three';
@@ -162,17 +162,22 @@ export const ch08: Experiment = {
     const switchA = new THREE.Vector3(SW_X - 0.315, 0.54, 0);
     const switchB = new THREE.Vector3(SW_X + 0.315, 0.54, 0);
 
-    // ── трансформатор ──
-    const trafo = new THREE.Group();
-    trafo.position.set(1.0, 0, 0);
-    trafo.add(K.box(0.8, 0.8, 0.62, K.mat.graphite()));
-    for (const sx of [-1, 1])
-      for (const sz of [-0.16, 0.16]) trafo.add(K.box(0.06, 0.5, 0.12, K.mat.steel(), sx * 0.44, 0.15, sz));
-    for (const x of [-0.24, 0, 0.24]) {
-      trafo.add(K.cyl(0.045, 0.055, 0.26, K.mat.cream(), x, 0.8, 0, 12));
-      trafo.add(K.cyl(0.07, 0.06, 0.07, K.mat.copper(), x, 1.06, 0, 12));
-    }
-    g.add(trafo);
+    // ── трансформаторы: повышающий у станции, понижающий у города ──
+    const mkTrafo = (x: number, k: number) => {
+      const trafo = new THREE.Group();
+      trafo.position.set(x, 0, 0);
+      trafo.add(K.box(0.8, 0.8, 0.62, K.mat.graphite()));
+      for (const sx of [-1, 1])
+        for (const sz of [-0.16, 0.16]) trafo.add(K.box(0.06, 0.5, 0.12, K.mat.steel(), sx * 0.44, 0.15, sz));
+      for (const bx of [-0.24, 0, 0.24]) {
+        trafo.add(K.cyl(0.045, 0.055, 0.26, K.mat.cream(), bx, 0.8, 0, 12));
+        trafo.add(K.cyl(0.07, 0.06, 0.07, K.mat.copper(), bx, 1.06, 0, 12));
+      }
+      trafo.scale.setScalar(k);
+      g.add(trafo);
+    };
+    mkTrafo(1.0, 1);
+    mkTrafo(4.85, 0.8);
 
     // ── опора ЛЭП ──
     const pylon = new THREE.Group();
@@ -205,7 +210,7 @@ export const ch08: Experiment = {
 
     // ── город ──
     const city = new THREE.Group();
-    city.position.set(6.45, 0, 0);
+    city.position.set(7.5, 0, 0);
     const windows: THREE.MeshStandardMaterial[] = [];
     const build = (x: number, w: number, h: number, d: number, color: number) => {
       city.add(K.box(w, h, d, K.std(color, { roughness: 0.85 }), x, 0, 0));
@@ -230,7 +235,7 @@ export const ch08: Experiment = {
     build(-1.1, 0.4, 0.8, 0.4, 0xc2b294);
     g.add(city);
     const cityLbl = K.chipSprite('Город', 0.44);
-    cityLbl.position.set(6.55, 2.5, 0);
+    cityLbl.position.set(7.6, 2.5, 0);
     g.add(cityLbl);
 
     // ── провода: генератор → рубильник → трансформатор → ЛЭП → город ──
@@ -253,27 +258,27 @@ export const ch08: Experiment = {
     ]);
     const wire4 = new THREE.CatmullRomCurve3([
       new THREE.Vector3(3.82, 2.86, 0),
-      new THREE.Vector3(5.1, 2.35, 0),
-      new THREE.Vector3(6.05, 2.15, 0),
-      new THREE.Vector3(6.45, 1.92, 0),
+      new THREE.Vector3(4.3, 1.75, 0),
+      new THREE.Vector3(4.66, 0.92, 0),
     ]);
-    for (const w of [wire1, wire2, wire3, wire4])
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(w, 30, 0.016, 6, false), wireMat));
+    const wire5 = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(5.04, 0.92, 0),
+      new THREE.Vector3(5.6, 0.95, 0),
+      new THREE.Vector3(6.22, 0.66, 0),
+    ]);
+    const wires = [wire1, wire2, wire3, wire4, wire5];
+    for (const w of wires) g.add(new THREE.Mesh(new THREE.TubeGeometry(w, 30, 0.016, 6, false), wireMat));
 
-    // ── разряды вдоль проводов ──
-    const arcs1 = K.electricArcs(wire1.getPoints(30), { count: 2, color: 0x5fc4ff });
-    const arcs2 = K.electricArcs(wire2.getPoints(30), { count: 2, color: 0x7fd4ff });
-    const arcs3 = K.electricArcs(wire3.getPoints(40), { count: 2, color: 0x7fd4ff });
-    const arcs4 = K.electricArcs(wire4.getPoints(50), { count: 3, color: 0x5fc4ff, spread: 0.07 });
-    const arcsTrafo = K.electricArcs(
-      [
-        new THREE.Vector3(0.76, 1.16, 0),
-        new THREE.Vector3(1.0, 1.25, 0),
-        new THREE.Vector3(1.24, 1.2, 0),
-      ],
-      { count: 2, color: 0x9fdcff, spread: 0.045 },
+    // ── поток энергии по проводам (условные метки, а не частицы тока) ──
+    const flows = wires.map((w, i) =>
+      K.flowBeads(w.getPoints(40), {
+        count: i === 3 || i === 2 ? 6 : 3,
+        color: 0x33a3e8,
+        speed: 0.45,
+        radius: 0.04,
+      }),
     );
-    g.add(arcs1.group, arcs2.group, arcs3.group, arcs4.group, arcsTrafo.group);
+    flows.forEach((f) => g.add(f.group));
 
     // ── подписи узлов ──
     const place = (text: string, x: number, y: number, z = 0, h = 0.28) => {
@@ -285,10 +290,11 @@ export const ch08: Experiment = {
     place('Турбина', -2.35, 1.85, 0, 0.26);
     place('Генератор', -1.1, 1.4, 0, 0.26);
     place('Рубильник', SW_X, 1.0, 0.2, 0.24);
-    place('Трансформатор', 1.0, 1.62, 0, 0.26);
+    place('Повышающий трансформатор', 1.15, 1.62, 0, 0.23);
+    place('Понижающий трансформатор', 5.0, 1.42, 0.2, 0.23);
     place('ЛЭП 400 кВ', 3.3, 3.15, 0, 0.3);
 
-    api.fit([0.12, 0.3, 1], [0.6, 1.35, 0], 1.08);
+    api.fit([0.12, 0.3, 1], [1.1, 1.35, 0], 1.08);
 
     // ── состояние ──
     let P = p0;
@@ -324,13 +330,9 @@ export const ch08: Experiment = {
 
         const rate = running ? 0.25 + 0.75 * (P / 500) : 0;
         steamBeads.setRate(running ? 0.35 + 0.65 * (P / 500) : 0);
-        arcs1.setRate(rate);
-        arcs2.setRate(rate);
-        arcs3.setRate(rate);
-        arcs4.setRate(rate);
-        arcsTrafo.setRate(rate);
+        flows.forEach((f) => f.setRate(rate));
         steamBeads.tick(dt);
-        for (const a of [arcs1, arcs2, arcs3, arcs4, arcsTrafo]) a.tick(dt);
+        flows.forEach((f) => f.tick(dt));
         smoke.on = running;
         smoke.tick(dt);
         fire.group.visible = running;
@@ -346,13 +348,15 @@ export const ch08: Experiment = {
         const lossLow = (iLow * iLow * R_LINE) / 1e6; // МВт
         const lossHigh = (iHigh * iHigh * R_LINE) / 1e6; // МВт
         const delivered = Math.max(P - lossHigh, 0);
+        const on = running ? 1 : 0;
         api.readouts([
-          { label: 'P генератора', value: `${K.fmt(P, 0)} МВт` },
-          { label: 'U линии', value: `${K.fmt(U_HIGH / 1000, 0)} кВ` },
-          { label: 'I линии', value: `${K.fmt(iHigh * (running ? 1 : 0), 0)} А` },
-          { label: 'Потери I²R', value: `${K.fmt(lossHigh * (running ? 1 : 0), 2)} МВт` },
-          { label: 'P в городе', value: `${K.fmt(delivered * (running ? 1 : 0), 0)} МВт` },
-          { label: 'Без повышения', value: `${K.fmt(lossLow * (running ? 1 : 0), 0)} МВт потерь` },
+          { label: 'P генератора', value: `${K.fmt(P * on, 0)} МВт` },
+          { label: 'R линии', value: `${K.fmt(R_LINE, 1)} Ом` },
+          { label: `I при ${K.fmt(U_HIGH / 1000, 0)} кВ`, value: `${K.fmt(iHigh * on, 0)} А` },
+          { label: 'Потери I²R', value: `${K.fmt(lossHigh * on, 2)} МВт` },
+          { label: 'P в городе', value: `${K.fmt(delivered * on, 1)} МВт` },
+          { label: `Без повышения (${K.fmt(U_LOW / 1000, 0)} кВ): I`, value: `${K.fmt(iLow * on, 0)} А` },
+          { label: 'потери', value: `${K.fmt(lossLow * on, 0)} МВт` },
         ]);
       },
     };

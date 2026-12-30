@@ -7,6 +7,7 @@ import type { Experiment, ExpHandle, SceneAPI } from '../engine';
 import * as K from '../kit';
 
 const M_WATER = 0.25; // кг
+const M_DRY = 0.02; // остаток, при котором опыт с колбой прекращается
 const CWATER = 4200; // Дж/(кг·°C)
 const T_ROOM = 20; // °C
 const T_BOIL = 100; // °C при нормальном давлении
@@ -115,7 +116,7 @@ export const ch05: Experiment = {
       grp.position.set(x, TABLE_H, 0);
       grp.scale.setScalar(SC);
 
-      // спиртовка под колбой; по умолчанию погашена
+      // горелка под колбой; по умолчанию погашена
       const burner = new THREE.Group();
       burner.add(K.cyl(0.13, 0.15, 0.09, K.mat.brass(), 0, 0, 0));
       burner.add(K.cyl(0.055, 0.07, 0.04, K.mat.copper(), 0, 0.09, 0));
@@ -231,7 +232,7 @@ export const ch05: Experiment = {
         col,
         tip,
         steam,
-        name: insulated ? 'Изолированная' : 'Открытая',
+        name: insulated ? 'Изолированная' : 'Без изоляции',
         m: M_WATER,
         T: T_ROOM,
         qIn: 0,
@@ -253,11 +254,12 @@ export const ch05: Experiment = {
     let heatTime = 0; // суммарное время с включёнными горелками, с
 
     const flameScale = () => 0.24 + (P / 1000) * 0.14;
+    const isDry = (c: Cup) => c.m <= M_DRY + 1e-9;
 
     const setFlames = () => {
       const s = heating ? flameScale() : 0;
-      open.fl.group.visible = heating;
-      insu.fl.group.visible = heating;
+      open.fl.group.visible = heating && !isDry(open);
+      insu.fl.group.visible = heating && !isDry(insu);
       open.fl.setScale(s);
       insu.fl.setScale(s);
     };
@@ -276,12 +278,20 @@ export const ch05: Experiment = {
     api.clickable(insu.burner, toggle);
 
     const tipText = (c: Cup) => {
-      const state = c.T >= T_BOIL - 0.05 ? ' · кипит' : '';
+      const state = isDry(c) ? ' · выкипела' : heating && c.T >= T_BOIL - 0.05 ? ' · кипит' : '';
       return `${c.name} · ${K.fmt(c.T, 1)} °C${state}`;
+    };
+
+    const boil = (c: Cup, want: number) => {
+      const dm = Math.min(want, c.m - M_DRY);
+      c.m -= dm;
+      c.evaporated += dm;
+      if (isDry(c)) setFlames();
     };
 
     // один шаг интегрирования: нагрев, потери, кипение и испарение
     const stepCup = (c: Cup, dt: number) => {
+      if (isDry(c)) return; // вода выкипела — горелка под колбой гаснет
       const loss = (c.T - T_ROOM) * (c === open ? K_OPEN : K_INSULATED) * dt;
       c.qLoss += loss;
       let net = (heating ? P * dt : 0) - loss;
@@ -290,9 +300,7 @@ export const ch05: Experiment = {
       // при 100 °C избыток энергии уходит на парообразование
       if (c.T >= T_BOIL - 1e-6 && net > 0) {
         if (c.boilAt === null) c.boilAt = heatTime;
-        const dm = net / L_VAPOR;
-        c.m = Math.max(c.m - dm, 0.02);
-        c.evaporated += dm;
+        boil(c, net / L_VAPOR);
         c.T = T_BOIL;
         return;
       }
@@ -300,9 +308,7 @@ export const ch05: Experiment = {
       if (c.T > T_BOIL) {
         if (c.boilAt === null) c.boilAt = heatTime;
         const excess = (c.T - T_BOIL) * c.m * CWATER;
-        const dm = excess / L_VAPOR;
-        c.m = Math.max(c.m - dm, 0.02);
-        c.evaporated += dm;
+        boil(c, excess / L_VAPOR);
         c.T = T_BOIL;
       }
       if (c.T < T_ROOM) c.T = T_ROOM;
@@ -314,14 +320,23 @@ export const ch05: Experiment = {
       // столбик термометра: шкала 0…110 °C на длине 0,5 м
       c.col.scale.y = Math.max(Math.min(c.T / 110, 1) * 0.5, 0.001);
       c.tip.set(tipText(c));
-      c.steam.on = c.T >= T_BOIL - 0.2 && c.m > 0.03;
+      c.steam.on = heating && c.T >= T_BOIL - 0.2 && !isDry(c);
     };
 
-    api.toast('Нажми на спиртовку — зажгутся обе горелки; нажми ещё раз, чтобы погасить');
+    api.toast('Нажми на горелку — зажгутся обе горелки; нажми ещё раз, чтобы погасить');
 
     return {
       setParam(v) {
         P = v;
+        // новая мощность — новый опыт с одинаковой исходной водой
+        for (const c of [open, insu]) {
+          c.m = M_WATER;
+          c.T = T_ROOM;
+          c.qIn = c.qLoss = c.evaporated = 0;
+          c.boilAt = null;
+        }
+        heating = false;
+        heatTime = 0;
         setFlames();
       },
       tick(dt, t) {
@@ -342,8 +357,8 @@ export const ch05: Experiment = {
         insu.steam.tick(dt);
 
         api.readouts([
-          { label: 'Q подведено', value: `${K.fmt(open.qIn, 0)} Дж` },
-          { label: 'T открытая', value: `${K.fmt(open.T, 1)} °C` },
+          { label: 'Q подведено', value: `${K.fmt(Math.max(open.qIn, insu.qIn), 0)} Дж` },
+          { label: 'T без изоляции', value: `${K.fmt(open.T, 1)} °C` },
           { label: 'T изолированная', value: `${K.fmt(insu.T, 1)} °C` },
           { label: 'ΔT', value: `${K.fmt(insu.T - open.T, 1)} °C` },
           { label: 'Закипела', value: `${open.boilAt === null ? '—' : K.fmt(open.boilAt, 0)} / ${insu.boilAt === null ? '—' : K.fmt(insu.boilAt, 0)} с` },

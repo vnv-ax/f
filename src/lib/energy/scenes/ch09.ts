@@ -150,6 +150,7 @@ export const ch09: Experiment = {
 
     // ── состояние ──
     let m = m0; // г
+    let nextM = m0; // масса, выбранная ползунком (применяется к новому образцу)
     let phase: 'idle' | 'burn' | 'done' = 'idle';
     let pt = 0;
     let T = T_ROOM;
@@ -169,16 +170,15 @@ export const ch09: Experiment = {
     api.draggable(sampleGroup, {
       plane: tablePlane,
       active: () => phase !== 'burn',
-      onStart() {
+      onMove(p) {
         // сгоревший образец заменяем новым
         if (phase === 'done') {
           phase = 'idle';
+          m = nextM;
           pt = 0;
           T = T_ROOM;
           layout();
         }
-      },
-      onMove(p) {
         const x = THREE.MathUtils.clamp(p.x, -0.85, 0.85);
         const z = THREE.MathUtils.clamp(p.z, -0.42, 0.48);
         sampleGroup.position.set(x, TABLE_H, z);
@@ -205,8 +205,9 @@ export const ch09: Experiment = {
 
     return {
       setParam(v) {
-        m = v;
+        nextM = v;
         if (phase !== 'burn') {
+          m = v;
           phase = 'idle';
           pt = 0;
           T = T_ROOM;
@@ -236,7 +237,8 @@ export const ch09: Experiment = {
         sampleFlame.tick(t);
 
         const Efood = (E_PER_G * m) / 1000; // кДж
-        const Qwater = (Efood * ABSORBED);
+        const burnt = phase === 'burn' ? Math.min(pt / BURN_S, 1) : phase === 'done' ? 1 : 0;
+        const Qwater = Efood * ABSORBED * burnt;
         api.readouts([
           { label: 'm образца', value: `${K.fmt(m, 1)} г` },
           { label: 'E пищи', value: `${K.fmt(Efood, 1)} кДж` },

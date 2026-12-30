@@ -341,6 +341,13 @@ body {
 
 /* справка */
 .bk-reference { margin-top: 34px; padding-top: 10px; border-top: 1px solid var(--line); }
+.bk-quote { margin: 16px 0 6px; padding: 0 10px; text-align: center; }
+.bk-quote blockquote { margin: 0; font-style: italic; font-size: 1.04em; line-height: 1.55; color: var(--ink); }
+.bk-quote figcaption { margin-top: 8px; font-size: 13px; color: var(--ink-soft); }
+.bk-quote figcaption span { display: block; font-weight: 600; }
+.bk-quote cite { display: block; font-style: normal; color: var(--muted); }
+.bk-quote-note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.bk-quote-note:empty { display: none; }
 .bk-formula {
   margin: 18px 0 14px;
   text-align: center;

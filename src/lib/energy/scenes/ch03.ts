@@ -41,7 +41,7 @@ export const ch03: Experiment = {
     // ── пружина (горизонтально, вдоль X) ──
     const sp = K.springMesh(9, 0.13, 0.032, NATIVE);
     sp.group.rotation.z = -Math.PI / 2; // ось пружины вдоль +X, основание у стенки
-    sp.group.position.set(SPRING_X, 0.85, 0);
+    sp.group.position.set(SPRING_X, 0.93, 0);
     g.add(sp.group);
 
     // ── тележка на рельсе ──
@@ -66,16 +66,18 @@ export const ch03: Experiment = {
       wheels.push(w);
     }
     // бампер к пружине
-    cart.add(K.box(0.06, 0.3, 0.44, K.mat.brass(), -0.41, -0.06, 0));
+    cart.add(K.box(0.06, 0.3, 0.44, K.mat.brass(), -0.41, 0.02, 0));
     g.add(cart);
 
     const bars = new K.EnergyBars(
       [
         { key: 'ee', label: 'Eупр', color: K.ENERGY_COLORS.ep },
         { key: 'ek', label: 'Eк', color: K.ENERGY_COLORS.ek },
+        { key: 'q', label: 'Q', color: K.ENERGY_COLORS.q },
       ],
       { x: -2.7, y: 0, z: 1.05 },
     );
+    for (const key of ['ee', 'ek', 'q']) bars.setMax(key, 0.5 * KCONST * X_MAX * X_MAX);
     g.add(bars.group);
 
     api.clickable(sp.group, () => api.caption('Пружина запасает E = ½kx²', new THREE.Vector3(-0.6, 1.7, 0)));
@@ -87,6 +89,7 @@ export const ch03: Experiment = {
     let v = 0;
     let running = false;
     let showBounce = true;
+    let q = 0; // тепло от трения и ударов, Дж
 
     const xOf = (p: number) => Math.max(FREE_END - (p - NOSE_OFF), 0); // сжатие из позиции
     const layout = () => {
@@ -99,18 +102,20 @@ export const ch03: Experiment = {
     // ── перетаскивание тележки ──
     api.draggable(cart, {
       onStart() {
-        running = false;
-        v = 0;
+        running = false; // скорость не сбрасываем: короткий клик её сохранит
       },
       onMove(p) {
         pos = THREE.MathUtils.clamp(p.x, POS_MIN, POS_MAX);
         v = 0;
+        q = 0;
+        showBounce = true;
         layout();
       },
       onEnd() {
         running = true; // отпустила пружина — толкает тележку
       },
       onClick() {
+        running = true;
         api.caption('Тележка получает кинетическую энергию', new THREE.Vector3(pos, 1.85, 0));
       },
     });
@@ -123,52 +128,68 @@ export const ch03: Experiment = {
         v = 0;
         running = false;
         showBounce = true;
+        q = 0;
         layout();
       },
       tick(dt) {
         if (running) {
-          const x = xOf(pos);
-          // сила пружины + трение качения
-          let a = x > 0 ? (KCONST * x) / M : 0;
-          if (Math.abs(v) > 0.02) a -= Math.sign(v) * MU;
-          else if (x <= 0) v = 0;
-          v += a * dt;
-          pos += v * dt;
-          // упор в стенку слева
-          if (pos <= POS_MIN) {
-            pos = POS_MIN;
-            if (v < 0) v = -v * 0.3;
-          }
-          // отскок от буфера справа
-          if (pos >= POS_MAX) {
-            pos = POS_MAX;
-            if (v > 0) {
-              v = -v * BUMPER_E;
-              if (showBounce) {
-                showBounce = false;
-                api.caption('Отскок — часть энергии ушла в тепло буфера', new THREE.Vector3(3.2, 1.6, 0));
+          const n = 40;
+          const h = dt / n;
+          const acc = () => (KCONST * xOf(pos)) / M;
+          for (let i = 0; i < n && running; i++) {
+            // схема Верле: энергия не «плывёт» при жёсткой пружине
+            const a0 = acc();
+            pos += v * h + 0.5 * a0 * h * h;
+            v += 0.5 * (a0 + acc()) * h;
+            // трение качения: тормозит, но не разворачивает
+            const slowed = Math.sign(v) * Math.max(Math.abs(v) - MU * h, 0);
+            q += 0.5 * M * (v * v - slowed * slowed);
+            v = slowed;
+            // упор в стенку слева
+            if (pos < POS_MIN) {
+              pos = POS_MIN;
+              if (v < 0) {
+                q += 0.5 * M * v * v * (1 - 0.09);
+                v = -v * 0.3;
               }
+            }
+            // отскок от буфера справа
+            if (pos >= POS_MAX) {
+              pos = POS_MAX;
+              if (v > 0) {
+                q += 0.5 * M * v * v * (1 - BUMPER_E * BUMPER_E);
+                v = -v * BUMPER_E;
+                if (showBounce) {
+                  showBounce = false;
+                  api.caption('Отскок — часть энергии ушла в тепло буфера', new THREE.Vector3(3.2, 1.6, 0));
+                }
+              }
+            }
+            // остановилась
+            if (xOf(pos) <= 0 && Math.abs(v) < 0.05) {
+              q += 0.5 * M * v * v;
+              v = 0;
+              running = false;
             }
           }
           wheels.forEach((w) => (w.rotation.z -= (v * dt) / 0.1));
           layout();
-          // остановилось
-          if (x <= 0 && Math.abs(v) < 0.05) {
-            v = 0;
-            running = false;
-          }
         }
         const x = xOf(pos);
         const ee = 0.5 * KCONST * x * x;
         const ek = 0.5 * M * v * v;
         bars.set('ee', ee);
         bars.set('ek', ek);
+        bars.set('q', q);
         bars.tick(dt);
         api.readouts([
+          { label: 'm', value: `${K.fmt(M, 0)} кг` },
+          { label: 'k', value: `${K.fmt(KCONST, 0)} Н/м` },
           { label: 'x', value: `${K.fmt(x, 2)} м` },
           { label: 'Eупр', value: `${K.fmt(ee, 1)} Дж` },
-          { label: 'v', value: `${K.fmt(v, 2)} м/с` },
+          { label: 'v', value: `${K.fmt(Math.abs(v), 2)} м/с` },
           { label: 'Eк', value: `${K.fmt(ek, 1)} Дж` },
+          { label: 'Q', value: `${K.fmt(q, 1)} Дж` },
         ]);
       },
     };

@@ -54,6 +54,11 @@ export function mountBook(container: HTMLElement): () => void {
           </div>
           <aside class="bk-reference">
             <p class="bk-eyebrow">Справка</p>
+            <figure class="bk-quote">
+              <blockquote id="bk-quote-text"></blockquote>
+              <figcaption><span id="bk-quote-author"></span><cite id="bk-quote-source"></cite></figcaption>
+              <p class="bk-quote-note" id="bk-quote-note"></p>
+            </figure>
             <p class="bk-formula" id="bk-formula"></p>
             <p class="bk-explain" id="bk-explain"></p>
             <p class="bk-note" id="bk-note"></p>
@@ -127,6 +132,10 @@ export function mountBook(container: HTMLElement): () => void {
     ledeEl.textContent = ch.intro;
     questionEl.textContent = ch.question;
     formulaEl.innerHTML = ch.formula;
+    $('bk-quote-text').textContent = `«${ch.quote.text}»`;
+    $('bk-quote-author').textContent = ch.quote.author;
+    $('bk-quote-source').textContent = ch.quote.source;
+    $('bk-quote-note').textContent = ch.quote.note ?? '';
     explainEl.textContent = ch.explanation;
     noteEl.innerHTML = '<strong>Обратите внимание.</strong> ' + ch.teacher.misconception;
     focusEl.textContent = ch.teacher.focus;
@@ -162,7 +171,7 @@ export function mountBook(container: HTMLElement): () => void {
         verdictEl.hidden = false;
         verdictEl.classList.toggle('bk-verdict--ok', ok);
         verdictEl.textContent = ok
-          ? 'Верно. Такая передача энергии и есть суть этого опыта.'
+          ? 'Верно.'
           : `Не совсем. Верный ответ — ${LETTERS[ch.answer]}.`;
       });
       optionsEl.appendChild(b);

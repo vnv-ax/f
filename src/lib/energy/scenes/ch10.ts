@@ -22,23 +22,34 @@ const slope = (u: number) => {
   return (H * Math.PI * Math.sin(Math.PI * c)) / (2 * L);
 };
 
-/** козловая опора: наклонные ножки, перекладина и подошвы */
-function trestle(x: number, topY: number, depth: number) {
+/** козловая опора: перекладина лежит по наклону жёлоба, ножки доходят до неё */
+function trestle(u: number, depth: number) {
   const grp = new THREE.Group();
   const legMat = K.mat.woodDark();
   const beamMat = K.mat.wood();
-  const halfW = 0.34;
+  const ang = Math.atan(slope(u));
+  const x0 = u * L;
+  const beamH = 0.08;
+  // центр перекладины — чуть ниже нижней поверхности жёлоба по нормали
+  const cx = x0 + Math.sin(ang) * (beamH / 2);
+  const cy = profile(u) - Math.cos(ang) * (beamH / 2) - 0.012;
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(0.52, beamH, depth * 0.92), beamMat);
+  beam.position.set(cx, cy, 0);
+  beam.rotation.z = ang;
+  beam.castShadow = true;
+  grp.add(beam);
   for (const sx of [-1, 1]) {
-    const leg = K.box(0.085, topY, 0.1, legMat, sx * halfW * 0.55, 0, 0);
-    leg.rotation.z = sx * 0.16;
+    const top = new THREE.Vector3(cx + sx * 0.17 * Math.cos(ang), cy + sx * 0.17 * Math.sin(ang) - 0.02, 0);
+    const bot = new THREE.Vector3(cx + sx * 0.3, 0, 0);
+    const dir = top.clone().sub(bot);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.085, dir.length(), 0.1), legMat);
+    leg.position.copy(bot).addScaledVector(dir, 0.5);
+    leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    leg.castShadow = true;
     grp.add(leg);
-    grp.add(K.box(0.4, 0.05, depth * 0.9, legMat, sx * 0.26, 0, 0)); // подошва
+    grp.add(K.box(0.24, 0.05, depth * 0.9, legMat, bot.x, 0, 0)); // подошва
   }
-  grp.add(K.box(halfW * 2.1, 0.09, depth * 0.92, beamMat, 0, topY - 0.045, 0)); // перекладина
-  const brace = K.box(0.05, Math.hypot(topY * 0.62, halfW * 0.9), 0.06, legMat, 0, topY * 0.31, 0);
-  brace.rotation.z = Math.atan2(halfW * 1.1, topY * 0.62);
-  grp.add(brace);
-  grp.position.x = x;
+  grp.add(K.box(0.48, 0.05, 0.06, legMat, cx, cy * 0.4, 0)); // стяжка
   return grp;
 }
 
@@ -84,8 +95,8 @@ export const ch10: Experiment = {
     }
 
     // ── козловые опоры ──
-    g.add(trestle(-L * 0.62, profile(0.62) - 0.02, DEPTH));
-    g.add(trestle(L * 0.62, profile(0.62) - 0.02, DEPTH));
+    g.add(trestle(-0.62, DEPTH));
+    g.add(trestle(0.62, DEPTH));
 
     // ── шар: лакированное дерево с кремовой лентой ──
     const ballGroup = new THREE.Group();
@@ -115,14 +126,14 @@ export const ch10: Experiment = {
     g.add(bars.group);
 
     const sumTip = K.dynamicChip(0.4);
-    sumTip.sprite.position.set(3.35, 3.35, -0.2);
+    sumTip.sprite.position.set(3.35, 3.25, -0.2);
     g.add(sumTip.sprite);
 
     // тепловые волны в точке контакта шара с жёлобом
     const heat = new K.Ripples();
     g.add(heat.group);
 
-    api.fit([0.06, 0.3, 1], [0.75, 1.1, -0.2]);
+    api.fit([0.06, 0.3, 1], [0.75, 1.45, -0.2], 1.3);
 
     // ── состояние ──
     let f = f0;
@@ -133,10 +144,15 @@ export const ch10: Experiment = {
     let E0 = 0; // полная энергия выбранного запуска, Дж
     let settledToastShown = false;
 
-    const yOf = (uu: number) => profile(uu) + R + TH;
+    // центр шара отстоит от поверхности жёлоба на R по нормали
+    const centerOf = (uu: number) => {
+      const k = slope(uu);
+      const n = Math.hypot(1, k);
+      return new THREE.Vector3(uu * L - (k / n) * R, profile(uu) + TH + R / n, 0);
+    };
 
     const layout = () => {
-      ballGroup.position.set(u * L, yOf(u), 0);
+      ballGroup.position.copy(centerOf(u));
     };
 
     const epNow = () => M * G * profile(u);
@@ -150,16 +166,14 @@ export const ch10: Experiment = {
     // ── шар берут мышкой и оттягивают по жёлобу ──
     api.draggable(ballGroup, {
       onStart() {
-        running = false;
-        sigma = 0;
-        q = 0;
-        settledToastShown = false;
+        running = false; // состояние не сбрасываем: короткий клик продолжит движение
       },
       onMove(p) {
         u = THREE.MathUtils.clamp(p.x / L, -0.985, 0.985);
         sigma = 0;
         E0 = epNow();
         q = 0;
+        settledToastShown = false;
         layout();
       },
       onEnd() {
@@ -169,7 +183,8 @@ export const ch10: Experiment = {
         settledToastShown = false;
       },
       onClick() {
-        api.caption('Оттяни шар в сторону и отпусти', new THREE.Vector3(u * L, yOf(u) + 0.8, 0));
+        running = true;
+        api.caption('Оттяни шар в сторону и отпусти', centerOf(u).add(new THREE.Vector3(0, 0.8, 0)));
       },
     });
 
@@ -263,7 +278,7 @@ export const ch10: Experiment = {
         api.readouts([
           { label: 'Eп', value: `${K.fmt(ep, 1)} Дж` },
           { label: 'Eк', value: `${K.fmt(ek, 1)} Дж` },
-          { label: 'Q (трение)', value: `${K.fmt(q, 1)} Дж` },
+          { label: 'Q', value: `${K.fmt(q, 1)} Дж` },
           { label: 'Σ', value: `${K.fmt(total, 1)} Дж` },
           { label: 'v', value: `${K.fmt(Math.abs(sigma), 2)} м/с` },
         ]);
